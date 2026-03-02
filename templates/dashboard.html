@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Claude Usage Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #0f1117;
+            color: #e1e4e8;
+            padding: 24px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 24px; color: #fff; }
+        h2 { font-size: 1.1rem; margin-bottom: 12px; color: #8b949e; font-weight: 500; }
+
+        .grid { display: grid; gap: 16px; margin-bottom: 24px; }
+        .grid-4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+        .grid-2 { grid-template-columns: 1fr 1fr; }
+
+        .card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 16px;
+        }
+        .card .label { font-size: 0.8rem; color: #8b949e; text-transform: uppercase; letter-spacing: 0.05em; }
+        .card .value { font-size: 1.8rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+        .card .sub { font-size: 0.75rem; color: #6e7681; margin-top: 4px; }
+
+        .progress-bar {
+            background: #21262d;
+            border-radius: 4px;
+            height: 8px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .progress-bar .fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 0.3s;
+        }
+        .fill-green { background: #3fb950; }
+        .fill-yellow { background: #d29922; }
+        .fill-red { background: #f85149; }
+
+        .chart-container { position: relative; height: 250px; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        th { text-align: left; padding: 8px 12px; border-bottom: 1px solid #30363d; color: #8b949e; font-weight: 500; }
+        td { padding: 8px 12px; border-bottom: 1px solid #21262d; }
+        tr:hover td { background: #1c2128; }
+        .mono { font-family: "SF Mono", "Fira Code", monospace; font-size: 0.8rem; }
+        .right { text-align: right; }
+
+        .refresh-note { font-size: 0.75rem; color: #484f58; text-align: center; margin-top: 16px; }
+
+        @media (max-width: 768px) {
+            .grid-2 { grid-template-columns: 1fr; }
+            body { padding: 12px; }
+        }
+    </style>
+</head>
+<body>
+    <h1>Claude Usage Tracker</h1>
+
+    <!-- Today's Summary -->
+    <div class="grid grid-4">
+        <div class="card">
+            <div class="label">Today's Tokens</div>
+            <div class="value">{{formatTokens .Today.TotalTokens}}</div>
+            <div class="sub">{{formatTokens .Today.InputTokens}} in / {{formatTokens .Today.OutputTokens}} out</div>
+        </div>
+        <div class="card">
+            <div class="label">Est. Cost</div>
+            <div class="value">{{formatCost .Today.EstCostUSD}}</div>
+            <div class="sub">API-equivalent pricing</div>
+        </div>
+        <div class="card">
+            <div class="label">Sessions</div>
+            <div class="value">{{.Today.SessionCount}}</div>
+            <div class="sub">{{.Today.MessageCount}} messages</div>
+        </div>
+        <div class="card">
+            <div class="label">Daily Budget</div>
+            <div class="value">{{printf "%.0f" .BudgetPct}}%</div>
+            <div class="progress-bar">
+                <div class="fill {{if lt .BudgetPct 60.0}}fill-green{{else if lt .BudgetPct 85.0}}fill-yellow{{else}}fill-red{{end}}" style="width: {{printf "%.1f" .BudgetPct}}%"></div>
+            </div>
+            <div class="sub">{{formatCost .Today.EstCostUSD}} of {{formatCost .DailyBudget}}</div>
+        </div>
+    </div>
+
+    <!-- 7-Day Chart + Model Breakdown -->
+    <div class="grid grid-2">
+        <div class="card">
+            <h2>7-Day Usage</h2>
+            <div class="chart-container">
+                <canvas id="dailyChart"></canvas>
+            </div>
+        </div>
+        <div class="card">
+            <h2>By Model (7 days)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Model</th>
+                        <th class="right">Input</th>
+                        <th class="right">Output</th>
+                        <th class="right">Est. Cost</th>
+                        <th class="right">Msgs</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {{range .Models}}
+                    <tr>
+                        <td class="mono">{{.Model}}</td>
+                        <td class="right">{{formatTokens .InputTokens}}</td>
+                        <td class="right">{{formatTokens .OutputTokens}}</td>
+                        <td class="right">{{formatCost .EstCostUSD}}</td>
+                        <td class="right">{{.MessageCount}}</td>
+                    </tr>
+                    {{else}}
+                    <tr><td colspan="5" style="color: #484f58;">No data</td></tr>
+                    {{end}}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Project Breakdown -->
+    <div class="card" style="margin-bottom: 24px;">
+        <h2>By Project (7 days)</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Project</th>
+                    <th class="right">Input</th>
+                    <th class="right">Output</th>
+                    <th class="right">Total</th>
+                    <th class="right">Msgs</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range .Projects}}
+                <tr>
+                    <td class="mono">{{.Project}}</td>
+                    <td class="right">{{formatTokens .InputTokens}}</td>
+                    <td class="right">{{formatTokens .OutputTokens}}</td>
+                    <td class="right">{{formatTokens .TotalTokens}}</td>
+                    <td class="right">{{.MessageCount}}</td>
+                </tr>
+                {{else}}
+                <tr><td colspan="5" style="color: #484f58;">No data</td></tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Recent Sessions -->
+    <div class="card">
+        <h2>Recent Sessions</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Session</th>
+                    <th>Project</th>
+                    <th>Model</th>
+                    <th class="right">Input</th>
+                    <th class="right">Output</th>
+                    <th class="right">Msgs</th>
+                    <th>Last Active</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range .Sessions}}
+                <tr>
+                    <td class="mono">{{shortSession .SessionID}}</td>
+                    <td>{{.Project}}</td>
+                    <td class="mono">{{.Model}}</td>
+                    <td class="right">{{formatTokens .InputTokens}}</td>
+                    <td class="right">{{formatTokens .OutputTokens}}</td>
+                    <td class="right">{{.MessageCount}}</td>
+                    <td class="mono">{{.LastSeen}}</td>
+                </tr>
+                {{else}}
+                <tr><td colspan="7" style="color: #484f58;">No sessions</td></tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="refresh-note">Auto-refreshes every 60 seconds</div>
+
+    <script>
+        // Chart data from server
+        const dailyData = [
+            {{range .Daily}}
+            {date: "{{.Date}}", input: {{.InputTokens}}, output: {{.OutputTokens}}, cost: {{.EstCostUSD}}},
+            {{end}}
+        ];
+
+        const ctx = document.getElementById('dailyChart').getContext('2d');
+        new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: dailyData.map(d => d.date.slice(5)), // MM-DD
+                datasets: [
+                    {
+                        label: 'Input',
+                        data: dailyData.map(d => d.input),
+                        backgroundColor: '#388bfd',
+                        borderRadius: 3,
+                    },
+                    {
+                        label: 'Output',
+                        data: dailyData.map(d => d.output),
+                        backgroundColor: '#3fb950',
+                        borderRadius: 3,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: {
+                        stacked: true,
+                        grid: { color: '#21262d' },
+                        ticks: { color: '#8b949e' }
+                    },
+                    y: {
+                        stacked: true,
+                        grid: { color: '#21262d' },
+                        ticks: {
+                            color: '#8b949e',
+                            callback: function(value) {
+                                if (value >= 1000000) return (value/1000000).toFixed(1) + 'M';
+                                if (value >= 1000) return (value/1000).toFixed(0) + 'K';
+                                return value;
+                            }
+                        }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        labels: { color: '#8b949e' }
+                    }
+                }
+            }
+        });
+
+        // Auto-refresh
+        setTimeout(() => location.reload(), 60000);
+    </script>
+</body>
+</html>
