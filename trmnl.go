@@ -27,6 +27,16 @@ func (t *TRMNLPusher) Push() error {
 		return fmt.Errorf("get today summary: %w", err)
 	}
 
+	month, err := t.Store.GetMonthSummary()
+	if err != nil {
+		return fmt.Errorf("get month summary: %w", err)
+	}
+
+	year, err := t.Store.GetYearSummary()
+	if err != nil {
+		return fmt.Errorf("get year summary: %w", err)
+	}
+
 	budgetPct := 0.0
 	if t.DailyBudget > 0 {
 		budgetPct = today.EstCostUSD / t.DailyBudget * 100
@@ -37,6 +47,8 @@ func (t *TRMNLPusher) Push() error {
 
 	data := map[string]any{
 		"Today":       today,
+		"Month":       month,
+		"Year":        year,
 		"DailyBudget": t.DailyBudget,
 		"BudgetPct":   budgetPct,
 	}

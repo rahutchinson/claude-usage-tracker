@@ -180,6 +180,18 @@ func (h *Handler) TRMNLPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	month, err := h.store.GetMonthSummary()
+	if err != nil {
+		http.Error(w, "failed to get month summary", http.StatusInternalServerError)
+		return
+	}
+
+	year, err := h.store.GetYearSummary()
+	if err != nil {
+		http.Error(w, "failed to get year summary", http.StatusInternalServerError)
+		return
+	}
+
 	budgetPct := 0.0
 	if h.dailyBudget > 0 {
 		budgetPct = today.EstCostUSD / h.dailyBudget * 100
@@ -190,6 +202,8 @@ func (h *Handler) TRMNLPreview(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]any{
 		"Today":       today,
+		"Month":       month,
+		"Year":        year,
 		"DailyBudget": h.dailyBudget,
 		"BudgetPct":   budgetPct,
 	}

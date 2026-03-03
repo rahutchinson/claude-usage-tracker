@@ -288,6 +288,26 @@ func (s *Store) GetRecentSessions(limit int) ([]SessionSummary, error) {
 
 // GetTodaySummary returns aggregated usage for today.
 func (s *Store) GetTodaySummary() (*TodaySummary, error) {
+	return s.getPeriodSummary("date = date('now')", "date = date('now')")
+}
+
+// GetMonthSummary returns aggregated usage for the current calendar month.
+func (s *Store) GetMonthSummary() (*TodaySummary, error) {
+	return s.getPeriodSummary(
+		"strftime('%Y-%m', date) = strftime('%Y-%m', 'now')",
+		"strftime('%Y-%m', date) = strftime('%Y-%m', 'now')",
+	)
+}
+
+// GetYearSummary returns aggregated usage for the current calendar year.
+func (s *Store) GetYearSummary() (*TodaySummary, error) {
+	return s.getPeriodSummary(
+		"strftime('%Y', date) = strftime('%Y', 'now')",
+		"strftime('%Y', date) = strftime('%Y', 'now')",
+	)
+}
+
+func (s *Store) getPeriodSummary(whereClause, costWhereClause string) (*TodaySummary, error) {
 	row := s.db.QueryRow(`
 		SELECT
 			COALESCE(SUM(input_tokens), 0),
@@ -298,8 +318,7 @@ func (s *Store) GetTodaySummary() (*TodaySummary, error) {
 			COUNT(*),
 			COUNT(DISTINCT session_id)
 		FROM messages
-		WHERE date = date('now')
-	`)
+		WHERE `+whereClause)
 
 	var t TodaySummary
 	if err := row.Scan(&t.InputTokens, &t.OutputTokens,
@@ -308,42 +327,32 @@ func (s *Store) GetTodaySummary() (*TodaySummary, error) {
 		return nil, err
 	}
 
-	t.EstCostUSD = s.estimateTodayCost(t)
-	return &t, nil
-}
-
-// estimateDailyCost calculates API-equivalent cost for a day's usage.
-// Uses a weighted average since we don't track per-message model in aggregates.
-func (s *Store) estimateDailyCost(d DailyUsage) float64 {
-	// Query per-model breakdown for this date to get accurate cost
 	rows, err := s.db.Query(`
 		SELECT model, SUM(input_tokens), SUM(output_tokens),
 		       SUM(cache_creation_tokens), SUM(cache_read_tokens)
-		FROM messages WHERE date = ? GROUP BY model
-	`, d.Date)
+		FROM messages WHERE `+costWhereClause+` GROUP BY model`)
 	if err != nil {
-		return 0
+		return &t, nil
 	}
 	defer rows.Close()
-
-	var total float64
 	for rows.Next() {
 		var model string
 		var inp, out, cacheCreate, cacheRead int64
 		if err := rows.Scan(&model, &inp, &out, &cacheCreate, &cacheRead); err != nil {
 			continue
 		}
-		total += estimateCostDetailed(model, inp, out, cacheCreate, cacheRead)
+		t.EstCostUSD += estimateCostDetailed(model, inp, out, cacheCreate, cacheRead)
 	}
-	return total
+	return &t, nil
 }
 
-func (s *Store) estimateTodayCost(t TodaySummary) float64 {
+// estimateDailyCost calculates API-equivalent cost for a day's usage.
+func (s *Store) estimateDailyCost(d DailyUsage) float64 {
 	rows, err := s.db.Query(`
 		SELECT model, SUM(input_tokens), SUM(output_tokens),
 		       SUM(cache_creation_tokens), SUM(cache_read_tokens)
-		FROM messages WHERE date = date('now') GROUP BY model
-	`)
+		FROM messages WHERE date = ? GROUP BY model
+	`, d.Date)
 	if err != nil {
 		return 0
 	}
